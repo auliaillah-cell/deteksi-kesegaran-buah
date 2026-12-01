@@ -3,7 +3,7 @@ import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageFont, ImageTk
 import cv2
 import numpy as np  # BARU
 
@@ -153,7 +153,14 @@ class AplikasiDeteksiBuah:
         self._gambar_asli = None
         self._gambar_hasil_deteksi = None
         self._gambar_sumber = None  # BARU
+        self.foto_rgb_tampil = None
         self._info_citra = None  # BARU
+        self._rgb_gambar_sumber = None
+        self._rgb_kanal = None
+        self._rgb_histogram = None
+        self._rgb_photo_refs = [None] * 5
+        self._rgb_resize_after = None
+        self._rgb_ukuran_render = None
         self._hasil_deteksi = queue.Queue()
         self.root.after(100, self._periksa_hasil_deteksi)
 
@@ -204,6 +211,12 @@ class AplikasiDeteksiBuah:
             atas="#B8801F", bawah="#7F5512", sisi="#3F2A09", fg="#FFF3CC"
         )
         self.tombol_deteksi.pack(side="left", padx=(14, 0))
+
+        panel_bawah = tk.Frame(konten, bg=BG, height=210)
+        panel_bawah.pack(side="bottom", fill="x", pady=(12, 0))
+        panel_bawah.grid_columnconfigure(0, weight=2)
+        panel_bawah.grid_columnconfigure(1, weight=3)
+        panel_bawah.grid_rowconfigure(0, minsize=210, weight=1)
 
         # ---- Isi ----
         isi = tk.Frame(konten, bg=BG)
@@ -309,11 +322,11 @@ class AplikasiDeteksiBuah:
             add="+"
         )
 
-        # BARU: panel nilai citra berada di bawah kedua kartu.
-        bungkus_nilai, kartu_nilai = self._kartu_3d(konten)
-        bungkus_nilai.configure(height=210)
-        bungkus_nilai.pack_propagate(False)
-        bungkus_nilai.pack(fill="x", pady=(12, 0))
+        # Panel nilai citra dan visualisasi RGB berada di bawah hasil utama.
+        bungkus_nilai, kartu_nilai = self._kartu_3d(panel_bawah)
+        bungkus_nilai.grid(
+            row=0, column=0, sticky="nsew", padx=(0, 6)
+        )
         tk.Label(
             kartu_nilai,
             text="NILAI CITRA",
@@ -352,6 +365,88 @@ class AplikasiDeteksiBuah:
         self._isi_panel_nilai_citra(
             "Pilih foto, lalu tekan Deteksi Buah untuk menampilkan nilainya."
         )
+
+        bungkus_rgb, kartu_rgb = self._kartu_3d(panel_bawah)
+        bungkus_rgb.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
+        tk.Label(
+            kartu_rgb,
+            text="VISUALISASI RGB",
+            font=("Segoe UI", 9, "bold"),
+            bg=KARTU,
+            fg=EMAS
+        ).pack(anchor="w", padx=16, pady=(10, 6))
+        self._rgb_konten = tk.Frame(kartu_rgb, bg=KARTU)
+        self._rgb_konten.pack(
+            fill="both", expand=True, padx=10, pady=(0, 10)
+        )
+        self.label_rgb_kosong = tk.Label(
+            self._rgb_konten,
+            text="Belum ada gambar RGB",
+            font=("Segoe UI", 10),
+            bg=PANEL,
+            fg=TEKS_REDUP,
+            relief="sunken",
+            bd=3
+        )
+        self.label_rgb_kosong.pack(fill="both", expand=True)
+
+        self._rgb_tiles_frame = tk.Frame(self._rgb_konten, bg=KARTU)
+        self._rgb_tiles_frame.grid_rowconfigure(0, weight=1)
+        self._rgb_gambar_labels = []
+        self._rgb_info_labels = []
+        judul_rgb = (
+            "GAMBAR ASLI",
+            "CHANNEL RED",
+            "CHANNEL GREEN",
+            "CHANNEL BLUE",
+            "HISTOGRAM RGB"
+        )
+        info_rgb = (
+            "Mean RGB: —",
+            "Rata-rata Red: —",
+            "Rata-rata Green: —",
+            "Rata-rata Blue: —",
+            "Distribusi Intensitas Piksel"
+        )
+        for indeks, (judul, info) in enumerate(zip(judul_rgb, info_rgb)):
+            self._rgb_tiles_frame.grid_columnconfigure(
+                indeks, weight=1, uniform="rgb_tiles"
+            )
+            tile = tk.Frame(self._rgb_tiles_frame, bg=KARTU)
+            tile.grid(row=0, column=indeks, sticky="nsew", padx=2)
+            tk.Label(
+                tile,
+                text=judul,
+                font=("Segoe UI", 7, "bold"),
+                bg=KARTU,
+                fg=EMAS,
+                justify="center",
+                wraplength=100,
+                height=2
+            ).pack(fill="x")
+            gambar_label = tk.Label(
+                tile,
+                bg=PANEL,
+                relief="sunken",
+                bd=1
+            )
+            gambar_label.pack(fill="both", expand=True, pady=(2, 3))
+            gambar_label.bind(
+                "<Configure>", self._jadwalkan_perbarui_visualisasi_rgb
+            )
+            self._rgb_gambar_labels.append(gambar_label)
+            info_label = tk.Label(
+                tile,
+                text=info,
+                font=("Segoe UI", 7),
+                bg=KARTU,
+                fg=TEKS,
+                justify="center",
+                wraplength=100,
+                height=2
+            )
+            info_label.pack(fill="x")
+            self._rgb_info_labels.append(info_label)
 
     def _isi_panel_nilai_citra(self, teks):  # BARU
         self.panel_nilai_citra.config(state="normal")  # BARU
@@ -512,6 +607,7 @@ class AplikasiDeteksiBuah:
                 self._gambar_sumber = foto.convert("RGB")  # BARU
                 self._gambar_asli = self._gambar_sumber.copy()
             self._perbarui_pratinjau()
+            self._siapkan_visualisasi_rgb(self._gambar_sumber)
             self._isi_panel_nilai_citra(  # BARU
                 "Foto diperbarui. Nilai citra akan muncul setelah deteksi selesai."
             )
@@ -531,6 +627,7 @@ class AplikasiDeteksiBuah:
             self._gambar_hasil_deteksi = None
             self._gambar_sumber = None  # BARU
             self._info_citra = None  # BARU
+            self._kosongkan_visualisasi_rgb()
             self._isi_panel_nilai_citra("Pilih foto yang dapat dibuka.")  # BARU
 
     def proses_deteksi(self):
@@ -619,6 +716,7 @@ class AplikasiDeteksiBuah:
         )
         self._gambar_asli = self._gambar_hasil_deteksi.copy()
         self._perbarui_pratinjau()
+        self._perbarui_visualisasi_rgb()
         if gambar_sumber is not None:  # BARU
             self._tampilkan_nilai_citra(gambar_sumber, daftar_buah)  # BARU
 
@@ -729,6 +827,165 @@ class AplikasiDeteksiBuah:
         foto.thumbnail((lebar, tinggi), Image.Resampling.LANCZOS)
         self.foto_tampil = ImageTk.PhotoImage(foto)
         self.label_gambar.config(image=self.foto_tampil, text="")
+
+    def _siapkan_visualisasi_rgb(self, gambar_rgb):
+        # Hitung kanal dan histogram sekali untuk setiap foto sumber yang dipilih.
+        if self._rgb_resize_after is not None:
+            self.root.after_cancel(self._rgb_resize_after)
+            self._rgb_resize_after = None
+
+        gambar_rgb = gambar_rgb.convert("RGB")
+        piksel_rgb = np.asarray(gambar_rgb, dtype=np.uint8)
+        rata_rgb = piksel_rgb.mean(axis=(0, 1))
+        self._rgb_gambar_sumber = gambar_rgb.copy()
+        self._rgb_kanal = [
+            piksel_rgb[..., indeks].copy() for indeks in range(3)
+        ]
+        self._rgb_histogram = [
+            np.bincount(kanal.ravel(), minlength=256)
+            for kanal in self._rgb_kanal
+        ]
+
+        self._rgb_info_labels[0].config(
+            text=(
+                f"Mean RGB:\nR={rata_rgb[0]:.1f} G={rata_rgb[1]:.1f} "
+                f"B={rata_rgb[2]:.1f}"
+            )
+        )
+        for indeks, nama in enumerate(("Red", "Green", "Blue"), start=1):
+            self._rgb_info_labels[indeks].config(
+                text=f"Rata-rata {nama}:\n{rata_rgb[indeks - 1]:.2f}"
+            )
+
+        self.label_rgb_kosong.pack_forget()
+        self._rgb_tiles_frame.pack(fill="both", expand=True)
+        self._rgb_photo_refs = [None] * 5
+        self.foto_rgb_tampil = None
+        self._rgb_ukuran_render = None
+        for label in self._rgb_gambar_labels:
+            label.config(image="")
+        self._perbarui_visualisasi_rgb()
+
+    def _kosongkan_visualisasi_rgb(self):
+        if self._rgb_resize_after is not None:
+            self.root.after_cancel(self._rgb_resize_after)
+            self._rgb_resize_after = None
+        self._rgb_gambar_sumber = None
+        self._rgb_kanal = None
+        self._rgb_histogram = None
+        self._rgb_photo_refs = [None] * 5
+        self.foto_rgb_tampil = None
+        self._rgb_ukuran_render = None
+        for label in self._rgb_gambar_labels:
+            label.config(image="")
+        self._rgb_tiles_frame.pack_forget()
+        self.label_rgb_kosong.pack(fill="both", expand=True)
+
+    def _jadwalkan_perbarui_visualisasi_rgb(self, _event=None):
+        if self._rgb_gambar_sumber is None:
+            return
+        if self._rgb_resize_after is not None:
+            self.root.after_cancel(self._rgb_resize_after)
+        self._rgb_resize_after = self.root.after(
+            60, self._perbarui_visualisasi_rgb
+        )
+
+    def _gambar_histogram_rgb(self, lebar, tinggi):
+        grafik = Image.new("RGB", (lebar, tinggi), PANEL)
+        gambar = ImageDraw.Draw(grafik)
+        font = ImageFont.load_default()
+        kiri, kanan = 30, lebar - 5
+        atas, bawah = 18, tinggi - 27
+        if kanan <= kiri or bawah <= atas:
+            return grafik
+
+        nilai_maksimum = max(int(kanal.max()) for kanal in self._rgb_histogram)
+        nilai_maksimum = max(nilai_maksimum, 1)
+        gambar.line((kiri, atas, kiri, bawah, kanan, bawah), fill=TEKS_REDUP)
+
+        label_maksimum = (
+            f"{nilai_maksimum / 1_000_000:.1f}M"
+            if nilai_maksimum >= 1_000_000
+            else f"{nilai_maksimum / 1_000:.1f}k"
+            if nilai_maksimum >= 10_000
+            else str(nilai_maksimum)
+        )
+        gambar.text((1, atas), label_maksimum, fill=TEKS, font=font)
+        gambar.text((kiri - 2, bawah + 2), "0", fill=TEKS, font=font)
+        gambar.text((kanan - 19, bawah + 2), "255", fill=TEKS, font=font)
+        gambar.text(
+            (max(kiri, (lebar - 48) // 2), tinggi - 11),
+            "Intensitas",
+            fill=TEKS,
+            font=font
+        )
+
+        warna = ("#FF0000", "#00FF00", "#0000FF")
+        for indeks, (histogram, warna_kanal, nama) in enumerate(zip(
+            self._rgb_histogram, warna, ("R", "G", "B")
+        )):
+            titik = []
+            for intensitas, jumlah in enumerate(histogram):
+                x = kiri + intensitas * (kanan - kiri) / 255
+                y = bawah - int(jumlah) * (bawah - atas) / nilai_maksimum
+                titik.append((round(x), round(y)))
+            gambar.line(titik, fill=warna_kanal, width=1)
+            posisi_legenda = kiri + 22 * indeks
+            gambar.line(
+                (posisi_legenda, 8, posisi_legenda + 7, 8),
+                fill=warna_kanal,
+                width=2
+            )
+            gambar.text(
+                (posisi_legenda + 9, 3), nama, fill=warna_kanal, font=font
+            )
+
+        label_y = Image.new("RGBA", (66, 12))
+        ImageDraw.Draw(label_y).text(
+            (0, 0), "Jumlah piksel", fill=TEKS, font=font
+        )
+        label_y = label_y.rotate(90, expand=True)
+        grafik.paste(label_y, (0, max(0, (tinggi - label_y.height) // 2)), label_y)
+        return grafik
+
+    def _perbarui_visualisasi_rgb(self, _event=None):
+        self._rgb_resize_after = None
+        if self._rgb_gambar_sumber is None:
+            return
+
+        ukuran = tuple(
+            (label.winfo_width() - 4, label.winfo_height() - 4)
+            for label in self._rgb_gambar_labels
+        )
+        if any(lebar <= 1 or tinggi <= 1 for lebar, tinggi in ukuran):
+            return
+        if ukuran == self._rgb_ukuran_render:
+            return
+
+        foto_tampil = []
+        for indeks, (lebar, tinggi) in enumerate(ukuran):
+            if indeks == 0:
+                foto = self._rgb_gambar_sumber.copy()
+                foto.thumbnail((lebar, tinggi), Image.Resampling.LANCZOS)
+            elif indeks < 4:
+                kanal = Image.fromarray(self._rgb_kanal[indeks - 1])
+                kanal.thumbnail((lebar, tinggi), Image.Resampling.LANCZOS)
+                piksel_kanal = np.asarray(kanal, dtype=np.uint8)
+                piksel_rgb = np.zeros(
+                    (kanal.height, kanal.width, 3), dtype=np.uint8
+                )
+                piksel_rgb[..., indeks - 1] = piksel_kanal
+                foto = Image.fromarray(piksel_rgb)
+            else:
+                foto = self._gambar_histogram_rgb(lebar, tinggi)
+
+            foto_tampil.append(ImageTk.PhotoImage(foto, master=self.root))
+
+        self._rgb_photo_refs = foto_tampil
+        self.foto_rgb_tampil = foto_tampil[0]
+        for label, foto in zip(self._rgb_gambar_labels, foto_tampil):
+            label.config(image=foto)
+        self._rgb_ukuran_render = ukuran
 
 
 if __name__ == "__main__":
